@@ -4,7 +4,7 @@ adds in-place prompt editing to DeepSeek Harness
 
 click the pencil on any user message, edit your text, enjoy
 
-![demo](docs/demo.gif)
+![demo](https://github.com/perdakovich/dsh-prompt-edit/releases/download/v2026.12.5/demo.gif)
 
 ## features
 

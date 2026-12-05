@@ -33,9 +33,6 @@
     "check:generated": "node build.js --check",
     "test": "node build.js --check && node --test test/*.test.ts"
   },
-  "publishConfig": {
-    "access": "public"
-  },
   "main": "lib/index.js",
   "exports": {
     ".": {
