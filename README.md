@@ -14,7 +14,7 @@ click the pencil on any user message, edit your text, enjoy
 * **auto-archive:** superseded sessions are tucked away into archive so your sidebar stays clean
 * **dsh-native:** blends with your active dark/light theme tokens
 * **ime-safe:** won't submit while picking pinyin / kanji characters
-* **multilingual:** en // zh // ru auto-detected
+* **multilingual:** en // zh // ja // ru auto-detected
 
 ## shortcuts
 
