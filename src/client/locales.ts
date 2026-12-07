@@ -1,5 +1,3 @@
-export const LOCALE_NS = "promptEdit";
-
 export type PromptEditLocaleKey =
   | "editPrompt"
   | "copy"
@@ -18,7 +16,7 @@ export type PromptEditLocaleKey =
 
 export const DICTIONARIES: Record<string, Record<PromptEditLocaleKey, string>> = {
   en: {
-    editPrompt: "Edit prompt",
+    editPrompt: "Edit",
     copy: "Copy",
     copied: "Copied",
     cancel: "Cancel",
@@ -34,7 +32,7 @@ export const DICTIONARIES: Record<string, Record<PromptEditLocaleKey, string>> =
     extraBlock: "Structured block",
   },
   zh: {
-    editPrompt: "编辑提示词",
+    editPrompt: "编辑",
     copy: "复制",
     copied: "已复制",
     cancel: "取消",
@@ -50,7 +48,7 @@ export const DICTIONARIES: Record<string, Record<PromptEditLocaleKey, string>> =
     extraBlock: "结构化内容",
   },
   ja: {
-    editPrompt: "プロンプトを編集",
+    editPrompt: "編集",
     copy: "コピー",
     copied: "コピーしました",
     cancel: "キャンセル",
@@ -66,7 +64,7 @@ export const DICTIONARIES: Record<string, Record<PromptEditLocaleKey, string>> =
     extraBlock: "構造化ブロック",
   },
   ru: {
-    editPrompt: "Редактировать промпт",
+    editPrompt: "Редактировать",
     copy: "Копировать",
     copied: "Скопировано",
     cancel: "Отмена",
@@ -91,12 +89,29 @@ export function normalizeLocaleTag(raw: string | undefined | null): string {
   return base in DICTIONARIES ? base : "";
 }
 
+export function getOptionalLocaleService(ctx: any): any {
+  if (!ctx) return undefined;
+  if (typeof ctx.get === "function") {
+    try {
+      return ctx.get("locale");
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    return ctx.locale;
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveActiveLocale(ctx: any): string {
   try {
+    const localeSvc = getOptionalLocaleService(ctx);
     const snap =
-      ctx?.locale && typeof ctx.locale.getSnapshot === "function"
-        ? ctx.locale.getSnapshot()
-        : ctx?.locale;
+      localeSvc && typeof localeSvc.getSnapshot === "function"
+        ? localeSvc.getSnapshot()
+        : localeSvc;
     const active = normalizeLocaleTag(snap?.active);
     if (active && active !== "en") return active;
     if (typeof navigator !== "undefined" && typeof navigator.language === "string") {

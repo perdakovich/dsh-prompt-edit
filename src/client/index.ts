@@ -12,8 +12,7 @@ import {
 } from "../wire.ts";
 import { ImeLatchGuard } from "./ime.ts";
 import {
-  DICTIONARIES,
-  LOCALE_NS,
+  getOptionalLocaleService,
   resolveActiveLocale,
   translateKey,
   type PromptEditLocaleKey,
@@ -23,21 +22,7 @@ import { mountPromptEditStyles } from "./styles.ts";
 declare const require: (id: string) => any;
 
 const React = require("react");
-
-function tryRequirePrimitives(): any {
-  for (const id of [
-    "@deepseek-ai/dsh-client-ui-primitives/client",
-    "@deepseek-ai/dsh-client-ui-primitives",
-  ]) {
-    try {
-      const mod = require(id);
-      if (mod && typeof mod === "object") return mod;
-    } catch {
-      // optional in minimal environments / unit tests
-    }
-  }
-  return null;
-}
+const Primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 
 function clientCodec<T>(typeSymbol: string, parse: (value: unknown) => T) {
   const schema = { parse };
@@ -178,99 +163,11 @@ function formatClock(timestamp: unknown): string | null {
   }
 }
 
-async function writeClipboard(text: string): Promise<boolean> {
-  const primitives = tryRequirePrimitives();
-  if (primitives && typeof primitives.writeClipboard === "function") {
-    try {
-      return Boolean(await primitives.writeClipboard(text));
-    } catch {
-      // fall through
-    }
-  }
-  if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // fall through
-    }
-  }
-  if (typeof document === "undefined" || !document.body) return false;
-  try {
-    const el = document.createElement("textarea");
-    el.value = text;
-    el.setAttribute("readonly", "");
-    el.style.position = "fixed";
-    el.style.opacity = "0";
-    el.style.left = "-9999px";
-    document.body.appendChild(el);
-    el.select();
-    const ok = document.execCommand("copy");
-    el.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-const CopyIcon = () =>
-  React.createElement(
-    "svg",
-    {
-      width: 15,
-      height: 15,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: 2,
-      strokeLinecap: "round",
-      strokeLinejoin: "round",
-      "aria-hidden": "true",
-    },
-    React.createElement("rect", { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }),
-    React.createElement("path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }),
-  );
-
-const PencilIcon = () =>
-  React.createElement(
-    "svg",
-    {
-      width: 15,
-      height: 15,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: 2,
-      strokeLinecap: "round",
-      strokeLinejoin: "round",
-      "aria-hidden": "true",
-    },
-    React.createElement("path", { d: "M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" }),
-  );
-
-const CheckIcon = () =>
-  React.createElement(
-    "svg",
-    {
-      width: 15,
-      height: 15,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: 2,
-      strokeLinecap: "round",
-      strokeLinejoin: "round",
-      "aria-hidden": "true",
-    },
-    React.createElement("polyline", { points: "20 6 9 17 4 12" }),
-  );
-
 function renderEditAttachments(
   items: readonly NormalizedAttachment[],
   t: (k: PromptEditLocaleKey) => string,
 ) {
   if (items.length === 0) return null;
-  const primitives = tryRequirePrimitives();
   return React.createElement(
     "div",
     { className: "dsh-pe-attachments", "data-message-attachments": "true" },
@@ -282,7 +179,7 @@ function renderEditAttachments(
         metaObj && typeof metaObj.name === "string" && metaObj.name.length > 0
           ? metaObj.name
           : defaultLabel;
-      const FileIcon = !isImg && primitives?.FileTypeIcon ? primitives.FileTypeIcon : null;
+      const FileIcon = !isImg && Primitives?.FileTypeIcon ? Primitives.FileTypeIcon : null;
       return React.createElement(
         "span",
         {
@@ -319,55 +216,13 @@ function renderReadContent(
     ? data.skillNames
     : undefined;
 
-  // DSH 0.2.2+ / 0.2.3+: official UserContent factory slot preserves inline images,
-  // FileTypeIcon cards, @file/@session//skill pills, JsonBlock, and data-text-interaction-source.
-  if (typeof props.renderFactorySlot === "function") {
-    const prepared = {
-      text: parts.text,
-      attachments: parts.attachments.map((att) =>
-        att.type === "image"
-          ? { type: "image" as const, image: att.image! }
-          : { type: "file" as const, file: att.file! },
-      ),
-      extraBlocks: parts.extraBlocks,
-      ...(referenceLabels === undefined ? {} : { referenceLabels }),
-    };
-    const facts = {
-      ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }),
-      ...(skillNames === undefined ? {} : { skillNames }),
-    };
-    let beforeDecoration = null;
-    if (props.node?.kind === "user" && typeof props.renderSlotChain === "function") {
-      try {
-        beforeDecoration = props.renderSlotChain(
-          "conversation.chat.user.before",
-          { source: data.source, kind: props.node.kind },
-          { fallback: null },
-        );
-      } catch {
-        beforeDecoration = null;
-      }
-    }
-    return React.createElement(
-      React.Fragment,
-      null,
-      beforeDecoration,
-      props.renderFactorySlot("conversation.chat.user.content", {
-        content: prepared,
-        loadImage: props.loadImage,
-        facts,
-        interactive: true,
-      }),
-    );
-  }
-
-  // DSH 0.2.0-rc.x: render inline images via props.renderMessageImages + primitives
-  const primitives = tryRequirePrimitives();
+  // DSH 0.2.0-rc.x bubble & attachments (also passed as `options.fallback` to renderFactorySlot
+  // so DSH 0.2.0-rc.2 renders the bubble when conversation.chat.user.content is not registered)
   const compactImages = parts.attachments.length > 1;
   const showBubble = parts.text !== "" || parts.extraBlocks.length > 0;
   const renderedText =
-    primitives && typeof primitives.projectUserText === "function"
-      ? primitives.projectUserText(
+    Primitives && typeof Primitives.projectUserText === "function"
+      ? Primitives.projectUserText(
           parts.text,
           referenceLabels || [],
           skillNames || [],
@@ -376,7 +231,7 @@ function renderReadContent(
         )
       : parts.text;
 
-  return React.createElement(
+  const fallbackReadContent = React.createElement(
     "div",
     { className: "dsh-pe-stack" },
     parts.attachments.length > 0
@@ -403,18 +258,18 @@ function renderReadContent(
                   ? t("imageAttachment")
                   : t("fileAttachment");
             const ext =
-              primitives && typeof primitives.fileExtension === "function"
-                ? String(primitives.fileExtension(fileName) || "")
+              Primitives && typeof Primitives.fileExtension === "function"
+                ? String(Primitives.fileExtension(fileName) || "")
                     .toUpperCase()
                     .slice(0, 8)
                 : "";
             const sizeStr =
-              primitives && typeof primitives.fileSizeText === "function" && typeof fileObj.bytes === "number"
-                ? primitives.fileSizeText(fileObj.bytes)
+              Primitives && typeof Primitives.fileSizeText === "function" && typeof fileObj.bytes === "number"
+                ? Primitives.fileSizeText(fileObj.bytes)
                 : formatBytesFallback(fileObj.bytes);
             const metaLine = [ext, sizeStr].filter(Boolean).join(" ");
             const FileIcon =
-              att.type === "file" && primitives?.FileTypeIcon ? primitives.FileTypeIcon : null;
+              att.type === "file" && Primitives?.FileTypeIcon ? Primitives.FileTypeIcon : null;
 
             return React.createElement(
               "span",
@@ -450,8 +305,8 @@ function renderReadContent(
           },
           renderedText,
           parts.extraBlocks.map((block, idx) =>
-            primitives?.JsonBlock
-              ? React.createElement(primitives.JsonBlock, {
+            Primitives?.JsonBlock
+              ? React.createElement(Primitives.JsonBlock, {
                   key: `extra:${idx}`,
                   label: t("extraBlock"),
                   payload: block,
@@ -469,6 +324,52 @@ function renderReadContent(
         )
       : null,
   );
+
+  // DSH 0.2.2+ / 0.2.3+: official UserContent factory slot preserves inline images,
+  // FileTypeIcon cards, @file/@session//skill pills, JsonBlock, and data-text-interaction-source.
+  if (typeof props.renderFactorySlot === "function") {
+    const prepared = {
+      text: parts.text,
+      attachments: parts.attachments.map((att) =>
+        att.type === "image"
+          ? { type: "image" as const, image: att.image! }
+          : { type: "file" as const, file: att.file! },
+      ),
+      extraBlocks: parts.extraBlocks,
+      ...(referenceLabels === undefined ? {} : { referenceLabels }),
+    };
+    const facts = {
+      ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }),
+      ...(skillNames === undefined ? {} : { skillNames }),
+    };
+    let beforeDecoration = null;
+    if (props.node?.kind === "user" && typeof props.renderSlotChain === "function") {
+      try {
+        beforeDecoration = props.renderSlotChain(
+          "conversation.chat.user.before",
+          { source: data.source, kind: props.node.kind },
+          { fallback: null },
+        );
+      } catch {
+        beforeDecoration = null;
+      }
+    }
+    const factoryContent = props.renderFactorySlot(
+      "conversation.chat.user.content",
+      {
+        content: prepared,
+        loadImage: props.loadImage,
+        facts,
+        interactive: true,
+      },
+      { fallback: fallbackReadContent },
+    );
+    if (factoryContent !== null && factoryContent !== undefined) {
+      return React.createElement(React.Fragment, null, beforeDecoration, factoryContent);
+    }
+  }
+
+  return fallbackReadContent;
 }
 
 export function createClientPlatformAdapter(ctx: any) {
@@ -517,8 +418,9 @@ export function createClientPlatformAdapter(ctx: any) {
 function usePromptEditLocale(ctx: any): (key: PromptEditLocaleKey) => string {
   const subscribe = React.useCallback(
     (onStoreChange: () => void) => {
-      if (ctx?.locale && typeof ctx.locale.subscribe === "function") {
-        return ctx.locale.subscribe(onStoreChange);
+      const localeSvc = getOptionalLocaleService(ctx);
+      if (localeSvc && typeof localeSvc.subscribe === "function") {
+        return localeSvc.subscribe(onStoreChange);
       }
       return () => {};
     },
@@ -598,7 +500,7 @@ export function PromptEditUserNode(props: any) {
 
   const copy = async () => {
     if (copied || copyTimer.current !== null) return;
-    const ok = await writeClipboard(text);
+    const ok = await Primitives.writeClipboard(text);
     if (!mounted.current || !ok) return;
     setCopied(true);
     copyTimer.current = setTimeout(() => {
@@ -730,23 +632,24 @@ export function PromptEditUserNode(props: any) {
         "div",
         { key: "edit-actions", className: "dsh-pe-edit-actions" },
         React.createElement(
-          "button",
+          Primitives.Button,
           {
             key: "btn-cancel",
             type: "button",
-            className: "dsh-pe-cancel-btn",
+            variant: "ghost",
+            size: "md",
             disabled: busy,
             onClick: cancel,
           },
           t("cancel"),
         ),
         React.createElement(
-          "button",
+          Primitives.Button,
           {
             key: "btn-update",
             type: "button",
-            className: "dsh-pe-update-btn",
-            "data-active": String(isChanged && !busy),
+            variant: "primary",
+            size: "md",
             disabled: busy || !isChanged,
             onClick: confirmEdit,
           },
@@ -760,6 +663,8 @@ export function PromptEditUserNode(props: any) {
   }
 
   const clockLabel = formatClock(data?.time);
+  const copyLabel = copied ? t("copied") : t("copy");
+  const editLabel = t("editPrompt");
 
   return React.createElement(
     "div",
@@ -772,33 +677,41 @@ export function PromptEditUserNode(props: any) {
         ? React.createElement("span", { key: "clock", className: "dsh-pe-time" }, clockLabel)
         : null,
       React.createElement(
-        "button",
-        {
-          key: "btn-copy",
-          type: "button",
-          className: "dsh-pe-icon-btn",
-          title: copied ? t("copied") : t("copy"),
-          "aria-label": copied ? t("copied") : t("copy"),
-          onClick: copy,
-        },
-        copied ? React.createElement(CheckIcon) : React.createElement(CopyIcon),
+        Primitives.Tooltip,
+        { key: "tip-copy", label: copyLabel, side: "bottom" },
+        React.createElement(
+          "button",
+          {
+            key: "btn-copy",
+            type: "button",
+            className: "dsh-pe-icon-btn",
+            "aria-label": copyLabel,
+            onClick: copy,
+          },
+          copied
+            ? React.createElement(Primitives.IconCheckOutlineRegular, null)
+            : React.createElement(Primitives.IconCopyOutlineRegular, null),
+        ),
       ),
       React.createElement(
-        "button",
-        {
-          key: "btn-pencil",
-          type: "button",
-          className: "dsh-pe-icon-btn",
-          title: t("editPrompt"),
-          "aria-label": t("editPrompt"),
-          onClick: (e: any) => {
-            if (e.currentTarget && typeof e.currentTarget.blur === "function") {
-              e.currentTarget.blur();
-            }
-            begin();
+        Primitives.Tooltip,
+        { key: "tip-edit", label: editLabel, side: "bottom" },
+        React.createElement(
+          "button",
+          {
+            key: "btn-pencil",
+            type: "button",
+            className: "dsh-pe-icon-btn",
+            "aria-label": editLabel,
+            onClick: (e: any) => {
+              if (e.currentTarget && typeof e.currentTarget.blur === "function") {
+                e.currentTarget.blur();
+              }
+              begin();
+            },
           },
-        },
-        React.createElement(PencilIcon),
+          React.createElement(Primitives.IconEditOutlineRegular, null),
+        ),
       ),
     ),
   );
@@ -808,23 +721,6 @@ export const inject = ["slots", "remote"];
 
 export async function apply(ctx: any) {
   ctx.effect(() => mountPromptEditStyles(), "dsh-prompt-edit: styles");
-
-  if (ctx?.locale && typeof ctx.locale.register === "function") {
-    ctx.effect(() => {
-      const disposers: Array<() => void> = [];
-      for (const [lang, dict] of Object.entries(DICTIONARIES)) {
-        try {
-          const dispose = ctx.locale.register(LOCALE_NS, lang, dict);
-          if (typeof dispose === "function") disposers.push(dispose);
-        } catch {
-          // ignore duplicate or unsupported locale tag
-        }
-      }
-      return () => {
-        for (const dispose of disposers) dispose();
-      };
-    }, "dsh-prompt-edit: locales");
-  }
 
   const platform = createClientPlatformAdapter(ctx);
 
