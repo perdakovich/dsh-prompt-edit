@@ -59,19 +59,27 @@ function loadClientBundle(customPrimitives?: unknown) {
   assert.ok(registered, "ModuleLoader.load must be called");
   assert.equal(registered.id, "dsh-prompt-edit");
 
+  const defaultPrimitives = {
+    Button: function ButtonStub() {},
+    Tooltip: function TooltipStub() {},
+    IconCopyOutlineRegular: function IconCopyStub() {},
+    IconEditOutlineRegular: function IconEditStub() {},
+    IconCheckOutlineRegular: function IconCheckStub() {},
+    writeClipboard: async () => true,
+  };
+  const primitivesStub = customPrimitives
+    ? { ...defaultPrimitives, ...(customPrimitives as Record<string, unknown>) }
+    : defaultPrimitives;
+
+  const requiredIds: string[] = [];
   const exports = registered.factory((id: string) => {
+    requiredIds.push(id);
     if (id === "react") return fakeReact;
-    if (
-      customPrimitives &&
-      (id === "@deepseek-ai/dsh-client-ui-primitives" ||
-        id === "@deepseek-ai/dsh-client-ui-primitives/client")
-    ) {
-      return customPrimitives;
-    }
+    if (id === "@deepseek-ai/dsh-client-ui-primitives") return primitivesStub;
     throw new Error(`Module not found: ${id}`);
   });
 
-  return { exports, sandbox };
+  return { exports, sandbox, requiredIds };
 }
 
 test("Client platform adapter resolves late-mounting uiWorkspace & refreshes unknown child session without reloading page (#1)", async () => {
@@ -193,6 +201,17 @@ test("Read-mode bubble delegates to conversation.chat.user.content on DSH 0.2.2+
     false,
     "image-only message must not render an empty text bubble",
   );
+
+  // 3. DSH 0.2.0-rc.2 where renderFactorySlot wraps unregistered slot and renders options.fallback
+  const v020UnregisteredFactory = exports.PromptEditUserNode({
+    sessionId: "s-1",
+    node: { kind: "user", anchorSeq: 2, data: { content: "hello 0.2.0-rc.2" } },
+    renderFactorySlot: (_name: string, _props: unknown, opts?: { fallback?: unknown }) =>
+      opts?.fallback ?? null,
+  });
+  const nullFactoryJson = JSON.stringify(v020UnregisteredFactory);
+  assert.ok(nullFactoryJson.includes("dsh-pe-bubble"), "must pass bubble as options.fallback when factory slot is unregistered");
+  assert.ok(nullFactoryJson.includes("hello 0.2.0-rc.2"));
 });
 
 test("ImeLatchGuard blocks Enter, Ctrl+Enter, and Escape during active IME composition and post-composition latch (#9)", async () => {
@@ -233,4 +252,107 @@ test("package.json declares valid SemVer/CalVer version, real client injections,
     "must declare @deepseek-ai/dsh-client-ui-workspace",
   );
   assert.equal(pkg.peerDependencies.react, "^18.2.0 || ^19.0.0");
+});
+
+test("Client apply() activates cleanly under strict Cordis 4 Proxy (never touches un-injected ctx.locale property)", async () => {
+  const { exports } = loadClientBundle();
+  const registeredNodes: string[] = [];
+  const localeService = {
+    getSnapshot: () => ({ active: "ru" }),
+    subscribe: () => () => {},
+  };
+  const remotePromptEdit = {
+    resolve: async () => ({ ok: true }),
+    detach: async () => ({ ok: true }),
+  };
+
+  const rawCtx: Record<string, any> = {
+    slots: {
+      inject(_slot: string, fn: () => any) {
+        return fn();
+      },
+      register(meta: any) {
+        registeredNodes.push(meta.key);
+        return () => {};
+      },
+    },
+    remote: {
+      async $mount() {
+        return async () => {};
+      },
+    },
+    get(name: string) {
+      if (name === "locale") return localeService;
+      if (name === "remote.promptEdit") return remotePromptEdit;
+      return undefined;
+    },
+    effect(fn: () => any) {
+      return fn();
+    },
+  };
+
+  const allowedProps = new Set([...exports.inject, "get", "effect", "then"]);
+  const strictProxyCtx = new Proxy(rawCtx, {
+    get(target, prop, receiver) {
+      if (typeof prop === "symbol" || prop === "then") return Reflect.get(target, prop, receiver);
+      if (!allowedProps.has(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  await exports.apply(strictProxyCtx);
+  assert.deepEqual(registeredNodes, ["user", "steering"]);
+  const tree = exports.PromptEditUserNode({
+    sessionId: "s-1",
+    localeCtx: strictProxyCtx,
+    node: { kind: "user", anchorSeq: 1, data: { content: "привет" } },
+  });
+  assert.ok(JSON.stringify(tree).includes('"aria-label":"Редактировать"'));
+});
+
+test("User action buttons integrate native DSH Tooltip, Regular 1px icons, and sm rounded-square tokens without duplicate OS title", () => {
+  const FakeTooltip = (props: any) => ({ type: "FakeTooltip", props });
+  const FakeCopyIcon = () => ({ type: "FakeCopyIcon" });
+  const FakeEditIcon = () => ({ type: "FakeEditIcon" });
+  const FakeCheckIcon = () => ({ type: "FakeCheckIcon" });
+
+  const { exports, requiredIds } = loadClientBundle({
+    Tooltip: FakeTooltip,
+    IconCopyOutlineRegular: FakeCopyIcon,
+    IconEditOutlineRegular: FakeEditIcon,
+    IconCheckOutlineRegular: FakeCheckIcon,
+  });
+
+  // Bare @deepseek-ai/dsh-client-ui-primitives must be requested FIRST (matching DSH staticModules seed)
+  assert.equal(requiredIds[1], "@deepseek-ai/dsh-client-ui-primitives");
+  assert.equal(requiredIds.includes("@deepseek-ai/dsh-client-ui-primitives/client"), false);
+
+  const tree = exports.PromptEditUserNode({
+    sessionId: "s-1",
+    node: {
+      kind: "user",
+      anchorSeq: 2,
+      data: { content: "hello native", time: 1700000000000 },
+    },
+  });
+
+  const serialized = JSON.stringify(tree);
+  assert.equal(serialized.includes('"title":'), false, "must omit HTML title when Tooltip is mounted");
+
+  const actionsDiv = tree.props.children[1];
+  const tooltipWrappers = actionsDiv.props.children.filter(Boolean).slice(1);
+  assert.equal(tooltipWrappers.length, 2);
+  assert.equal(tooltipWrappers[0].type, FakeTooltip);
+  assert.equal(tooltipWrappers[0].props.side, "bottom");
+  assert.equal(tooltipWrappers[1].type, FakeTooltip);
+  assert.equal(tooltipWrappers[1].props.side, "bottom");
+
+  const cssSource = readFileSync(join(ROOT, "lib/client.js"), "utf8");
+  assert.equal(cssSource.includes("border-radius:50%"), false, "user icon buttons must not use 50% circle radius");
+  assert.equal(cssSource.includes("--dsh-content-line-height"), false, "must not reference nonexistent --dsh-content-line-height token");
+  assert.ok(cssSource.includes("var(--dsw-radius-sm,8px)"));
+  assert.ok(cssSource.includes("var(--dsh-content-font-delta,0px)"));
+  assert.ok(cssSource.includes("data-chat-flow-kind=user"), "only non-final user rows should hover-reveal");
 });
